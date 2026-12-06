@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Lager lista - izbor uzorka i revizija</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<style>
+:root{--blue:#0f6cbd;--blue2:#e8f3fc;--ink:#17212b;--muted:#5f6b76;--line:#d8dee4;--bg:#f4f7fa;--ok:#107c10;--bad:#c50f1f;--shadow:0 10px 28px rgba(0,0,0,.09)}
+*{box-sizing:border-box} body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+header{background:linear-gradient(120deg,#0f6cbd,#174b7a);color:white;padding:22px 26px} h1{margin:0 0 5px;font-size:25px} header p{margin:0;opacity:.9}
+main{max-width:1600px;margin:18px auto;padding:0 18px 30px}.panel{background:white;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px;margin-bottom:14px}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.drop{border:2px dashed #7aa7cf;background:#f7fbff;border-radius:10px;padding:17px;flex:1 1 420px;min-width:280px}.drop.drag{background:#e8f3fc;border-color:var(--blue)}
+button,.filebtn{border:0;border-radius:7px;padding:9px 13px;font-weight:650;cursor:pointer;background:#e8edf2;color:#18212a}.primary{background:var(--blue);color:white}.success{background:var(--ok);color:white}.danger{background:#fde7e9;color:#a80000}.filebtn input{display:none}
+button:disabled{opacity:.45;cursor:not-allowed}input[type=search]{padding:9px 11px;border:1px solid #aeb8c2;border-radius:7px;min-width:260px}.stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.chip{padding:7px 10px;background:#eef3f8;border-radius:999px}.chip b{color:var(--blue)}
+.tablewrap{overflow:auto;max-height:68vh;border:1px solid var(--line);border-radius:9px}table{border-collapse:separate;border-spacing:0;width:100%;min-width:1250px}th,td{padding:8px 9px;border-bottom:1px solid #e6eaee;vertical-align:middle}th{position:sticky;top:0;z-index:2;background:#edf4fa;text-align:left;white-space:nowrap}tbody tr:hover{background:#f8fbfd}tbody tr.selected{background:#eaf5ff}.center{text-align:center}.num{width:105px;text-align:right}.comment{width:220px}.diff.pos{color:var(--ok);font-weight:700}.diff.neg{color:var(--bad);font-weight:700}.muted{color:var(--muted)}
+input[type=number],input[type=text]{border:1px solid #bdc6cf;border-radius:6px;padding:7px;width:100%}.empty{text-align:center;padding:35px;color:var(--muted)}.notice{margin-top:8px;color:var(--muted);font-size:13px}.switch{display:flex;align-items:center;gap:7px}.countbox{font-variant-numeric:tabular-nums}
+@media(max-width:700px){header{padding:18px}main{padding:0 9px}.panel{padding:11px}input[type=search]{min-width:100%;width:100%}}
+</style>
+</head>
+<body>
+<header><h1>Lager lista: izbor uzorka i revizija</h1><p>Učitaj Excel/CSV, označi stavke za uzorak, unesi rezultate brojanja i izvezi radni papir u Excel.</p></header>
+<main>
+<section class="panel">
+  <div class="toolbar">
+    <div id="drop" class="drop"><strong>Prevuci lager listu ovde</strong><br><span class="muted">Podržani formati: .xlsx, .xls, .csv</span></div>
+    <label class="filebtn primary">Izaberi fajl<input id="file" type="file" accept=".xlsx,.xls,.csv" /></label>
+    <button id="demo">Učitaj probne redove</button>
+  </div>
+  <div id="status" class="notice">Očekivane kolone: Redni broj, Konto, Magacin, Šifra artikla, Naziv artikla. Redosled kolona nije bitan.</div>
+</section>
+<section class="panel">
+ <div class="toolbar">
+   <input id="search" type="search" placeholder="Pretraži konto, magacin, šifru ili naziv..." />
+   <button id="selectVisible">Izaberi prikazane</button><button id="clearVisible">Poništi prikazane</button>
+   <label class="switch"><input id="selectedOnly" type="checkbox" /> Samo izabrani uzorak</label>
+   <button id="newInventory" class="primary">Novi popis</button><button id="archiveBtn">Arhiva popisa</button><button id="clearAll" class="danger">Obriši trenutni</button>
+   <button id="export" class="success" disabled>Izvezi uzorak u Excel</button>
+ </div>
+ <div class="stats"><span class="chip">Ukupno stavki: <b id="total">0</b></span><span class="chip">Izabrano za uzorak: <b id="chosen">0</b></span><span class="chip">Sa razlikom: <b id="differences">0</b></span></div>
+</section>
+<section class="panel"><div class="tablewrap"><table><thead><tr>
+<th class="center"><input id="headCheck" type="checkbox" title="Izaberi sve prikazane" /></th><th>Redni broj</th><th>Konto</th><th>Magacin</th><th>Šifra artikla</th><th>Naziv artikla</th><th>Revizor izbrojao</th><th>Popisna komisija izbrojala</th><th>Razlika</th><th>Komentar</th>
+</tr></thead><tbody id="body"><tr><td colspan="10" class="empty">Učitaj lager listu da počneš.</td></tr></tbody></table></div></section>
+<section id="archivePanel" class="panel" style="display:none"><div class="toolbar"><strong>Arhiva prethodnih popisa</strong><button id="closeArchive">Zatvori</button></div><div id="archiveList" style="margin-top:12px"></div></section>
+</main>
+<script>
+const state={rows:[]};
+const $=s=>document.querySelector(s), norm=s=>String(s??'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+const aliases={
+ redni:['rednibroj','rbr','rb','rednibr','broj'],konto:['konto','account'],magacin:['magacin','skladiste','warehouse'],
+ sifra:['sifraartikla','sifra','artikalsifra','kodartikla','itemcode','code'],naziv:['nazivartikla','naziv','artikal','opisartikla','itemname','description']
+};
+function mapColumns(headers){const n=headers.map(norm), out={}; for(const [key,list] of Object.entries(aliases)){let i=n.findIndex(x=>list.includes(x)); if(i<0)i=n.findIndex(x=>list.some(a=>x.includes(a)||a.includes(x))); out[key]=i;} return out;}
+function cell(v){return v==null?'':String(v).trim()}
+function loadAoA(aoa,name='fajl'){
+ const useful=aoa.filter(r=>Array.isArray(r)&&r.some(v=>cell(v)!=='')); if(!useful.length) return alert('Fajl nema podatke.');
+ let best={score:-1,idx:0,map:{}}; for(let i=0;i<Math.min(15,useful.length);i++){const m=mapColumns(useful[i]);const score=Object.values(m).filter(x=>x>=0).length;if(score>best.score)best={score,idx:i,map:m};}
+ if(best.score<3)return alert('Nisam prepoznao najmanje 3 obavezne kolone. Proveri zaglavlja.');
+ const missing=Object.entries(best.map).filter(([,i])=>i<0).map(([k])=>k);
+ state.rows=useful.slice(best.idx+1).filter(r=>r.some(v=>cell(v)!=='')).map((r,i)=>({id:crypto.randomUUID?.()||Date.now()+'-'+i,selected:false,
+  redni:best.map.redni>=0?cell(r[best.map.redni]):String(i+1),konto:best.map.konto>=0?cell(r[best.map.konto]):'',magacin:best.map.magacin>=0?cell(r[best.map.magacin]):'',sifra:best.map.sifra>=0?cell(r[best.map.sifra]):'',naziv:best.map.naziv>=0?cell(r[best.map.naziv]):'',revizor:'',komisija:'',komentar:''}));
+ $('#status').textContent=`Učitano: ${name}. ${state.rows.length} stavki.`+(missing.length?` Nisu pronađene kolone: ${missing.join(', ')}.`:''); render();
+}
+async function readFile(file){try{if(!window.XLSX)throw new Error('Biblioteka za Excel nije učitana. Proveri internet vezu.');const data=await file.arrayBuffer();const wb=XLSX.read(data,{type:'array'});const ws=wb.Sheets[wb.SheetNames[0]];loadAoA(XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:false}),file.name);}catch(e){alert('Greška pri učitavanju: '+e.message)}}
+function visibleRows(){const q=norm($('#search').value);return state.rows.filter(r=>(!$('#selectedOnly').checked||r.selected)&&(!q||norm([r.redni,r.konto,r.magacin,r.sifra,r.naziv].join(' ')).includes(q)));}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function difference(r){if(r.revizor===''||r.komisija==='')return '';const a=Number(r.revizor),b=Number(r.komisija);return Number.isFinite(a)&&Number.isFinite(b)?a-b:''}
+function render(){const rows=visibleRows(),body=$('#body');if(!rows.length){body.innerHTML='<tr><td colspan="10" class="empty">Nema stavki za prikaz.</td></tr>'}else body.innerHTML=rows.map(r=>{const d=difference(r);return `<tr data-id="${r.id}" class="${r.selected?'selected':''}"><td class="center"><input data-f="selected" type="checkbox" ${r.selected?'checked':''}></td><td>${esc(r.redni)}</td><td>${esc(r.konto)}</td><td>${esc(r.magacin)}</td><td>${esc(r.sifra)}</td><td>${esc(r.naziv)}</td><td><input class="num" data-f="revizor" type="number" step="any" value="${esc(r.revizor)}"></td><td><input class="num" data-f="komisija" type="number" step="any" value="${esc(r.komisija)}"></td><td class="diff ${d>0?'pos':d<0?'neg':''}">${d}</td><td><input class="comment" data-f="komentar" type="text" value="${esc(r.komentar)}"></td></tr>`}).join('');
+ const chosen=state.rows.filter(r=>r.selected);$('#total').textContent=state.rows.length;$('#chosen').textContent=chosen.length;$('#differences').textContent=chosen.filter(r=>difference(r)!==''&&difference(r)!==0).length;$('#export').disabled=!chosen.length;$('#headCheck').checked=rows.length>0&&rows.every(r=>r.selected);}
+$('#body').addEventListener('input',e=>{const tr=e.target.closest('tr');if(!tr)return;const r=state.rows.find(x=>x.id===tr.dataset.id),f=e.target.dataset.f;if(!r||!f)return;r[f]=f==='selected'?e.target.checked:e.target.value;render()});
+$('#file').addEventListener('change',e=>e.target.files[0]&&readFile(e.target.files[0]));
+const drop=$('#drop');['dragenter','dragover'].forEach(x=>drop.addEventListener(x,e=>{e.preventDefault();drop.classList.add('drag')}));['dragleave','drop'].forEach(x=>drop.addEventListener(x,e=>{e.preventDefault();drop.classList.remove('drag')}));drop.addEventListener('drop',e=>e.dataTransfer.files[0]&&readFile(e.dataTransfer.files[0]));
+$('#search').addEventListener('input',render);$('#selectedOnly').addEventListener('change',render);$('#selectVisible').onclick=()=>{visibleRows().forEach(r=>r.selected=true);render()};$('#clearVisible').onclick=()=>{visibleRows().forEach(r=>r.selected=false);render()};$('#headCheck').onchange=e=>{visibleRows().forEach(r=>r.selected=e.target.checked);render()};$('#clearAll').onclick=()=>{if(confirm('Obrisati učitanu lager listu i sve unose?')){state.rows=[];render()}};
+$('#demo').onclick=()=>loadAoA([['Redni broj','Konto','Magacin','Šifra artikla','Naziv artikla'],[1,'1320','M01','A-101','Rezervni deo A'],[2,'1320','M02','B-205','Materijal B'],[3,'1010','M01','C-310','Gotov proizvod C']],'probni podaci');
+
+const STORAGE_KEY='lager_popisi_v1';
+function getArchive(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]')}catch{return []}}
+function setArchive(x){localStorage.setItem(STORAGE_KEY,JSON.stringify(x))}
+function saveCurrent(name){if(!state.rows.length)return;const a=getArchive();a.unshift({id:Date.now(),name:name||('Popis '+new Date().toLocaleString('sr-RS')),savedAt:new Date().toISOString(),rows:state.rows});setArchive(a);}
+function renderArchive(){const a=getArchive(),box=$('#archiveList');if(!a.length){box.innerHTML='<p class="muted">Još nema sačuvanih popisa.</p>';return}box.innerHTML=a.map(x=>`<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid #e6eaee;padding:10px 0"><div><b>${esc(x.name)}</b><div class="muted">${new Date(x.savedAt).toLocaleString('sr-RS')} · ${x.rows.length} stavki</div></div><div><button data-open="${x.id}">Otvori</button> <button class="danger" data-del="${x.id}">Obriši</button></div></div>`).join('')}
+$('#newInventory').onclick=()=>{if(state.rows.length){const defaultName='Popis '+new Date().toLocaleDateString('sr-RS');const name=prompt('Naziv za čuvanje trenutnog popisa:',defaultName);if(name===null)return;saveCurrent(name.trim()||defaultName)}state.rows=[];$('#file').value='';$('#search').value='';$('#selectedOnly').checked=false;$('#status').textContent='Novi popis je spreman. Učitaj lager listu novog klijenta.';render();alert('Prethodni popis je sačuvan u Arhivi.');};
+$('#archiveBtn').onclick=()=>{$('#archivePanel').style.display='block';renderArchive();$('#archivePanel').scrollIntoView({behavior:'smooth'})};
+$('#closeArchive').onclick=()=>$('#archivePanel').style.display='none';
+$('#archiveList').addEventListener('click',e=>{const open=e.target.dataset.open,del=e.target.dataset.del;if(open){const x=getArchive().find(y=>String(y.id)===open);if(x){state.rows=JSON.parse(JSON.stringify(x.rows));$('#status').textContent='Otvoren sačuvani popis: '+x.name;render();window.scrollTo({top:0,behavior:'smooth'})}}if(del&&confirm('Obrisati ovaj sačuvani popis?')){setArchive(getArchive().filter(y=>String(y.id)!==del));renderArchive()}});
+window.addEventListener('beforeunload',()=>{if(state.rows.length)localStorage.setItem('lager_current_v1',JSON.stringify(state.rows))});
+try{const cur=JSON.parse(localStorage.getItem('lager_current_v1')||'null');if(Array.isArray(cur)&&cur.length){state.rows=cur;$('#status').textContent='Vraćen je poslednji aktivni popis sa ovog uređaja.'}}catch{}
+$('#export').onclick=()=>{if(!window.XLSX)return alert('Biblioteka za Excel nije učitana. Proveri internet vezu.');const rows=state.rows.filter(r=>r.selected).map((r,i)=>({'R.br. uzorka':i+1,'Redni broj':r.redni,'Konto':r.konto,'Magacin':r.magacin,'Šifra artikla':r.sifra,'Naziv artikla':r.naziv,'Revizor izbrojao':r.revizor===''?'':Number(r.revizor),'Popisna komisija izbrojala':r.komisija===''?'':Number(r.komisija),'Razlika':difference(r),'Komentar':r.komentar}));const ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=[{wch:12},{wch:12},{wch:14},{wch:14},{wch:18},{wch:34},{wch:18},{wch:28},{wch:12},{wch:32}];ws['!autofilter']={ref:ws['!ref']};const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Uzorak revizije');XLSX.writeFile(wb,'Uzorak_lager_liste_revizija.xlsx',{compression:true});};
+render();
+</script>
+</body></html>
